@@ -1,47 +1,67 @@
+/*
+ * Arduino Road Safety Alert System
+ * Sensor: HC-SR04 Ultrasonic Sensor (Trig: Pin 9, Echo: Pin 10)
+ * Outputs: Warning LED (Pin 7), 16x2 I2C LCD (Address 0x27)
+ */
+
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
-// LCD configuration
+// LCD configuration (I2C address 0x27, 16 columns, 2 rows)
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
 // Pin connections
-const int trigPin = 9;
-const int echoPin = 10;
-const int ledPin = 7;
+const int TRIG_PIN = 9;
+const int ECHO_PIN = 10;
+const int LED_PIN  = 7;
 
 // Detection settings
-const int detectionDistance = 20;
-const unsigned long alertDuration = 10000;
+const float DETECTION_DISTANCE_CM = 20.0;
+const unsigned long ALERT_DURATION_MS = 10000;
 
 bool alertActive = false;
 unsigned long alertStartTime = 0;
 
-float getDistance()
-{
-  digitalWrite(trigPin, LOW);
+float getDistance() {
+  digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
 
-  digitalWrite(trigPin, HIGH);
+  digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
-  digitalWrite(trigPin, LOW);
+  digitalWrite(TRIG_PIN, LOW);
 
-  long duration = pulseIn(echoPin, HIGH, 30000);
+  // 30,000 us timeout (~5 meters max range)
+  long duration = pulseIn(ECHO_PIN, HIGH, 30000);
 
-  if (duration == 0)
-    return -1;
+  if (duration == 0) {
+    return -1.0;
+  }
 
-  float distance = duration * 0.0343 / 2;
-
-  return distance;
+  return (duration * 0.0343) / 2.0;
 }
 
-void setup()
-{
-  pinMode(trigPin, OUTPUT);
-  pinMode(echoPin, INPUT);
-  pinMode(ledPin, OUTPUT);
+void showClearScreen() {
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Road is Clear");
+}
 
-  digitalWrite(ledPin, LOW);
+void showAlertScreen() {
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("SLOW DOWN!");
+  lcd.setCursor(0, 1);
+  lcd.print("Someone on Road");
+}
+
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(LED_PIN, OUTPUT);
+
+  digitalWrite(LED_PIN, LOW);
 
   lcd.init();
   lcd.backlight();
@@ -52,49 +72,36 @@ void setup()
   lcd.print("System Ready");
 
   delay(2000);
-  lcd.clear();
-
-  Serial.begin(9600);
+  showClearScreen();
 }
 
-void loop()
-{
+void loop() {
   float distance = getDistance();
 
   Serial.print("Distance: ");
-  Serial.println(distance);
+  if (distance < 0) {
+    Serial.println("Out of range");
+  } else {
+    Serial.print(distance, 1);
+    Serial.println(" cm");
+  }
 
-  // Detect object within 20 cm
-  if (distance > 0 && distance < detectionDistance)
-  {
-    if (!alertActive)
-    {
+  // Detect object within threshold
+  if (distance > 0 && distance < DETECTION_DISTANCE_CM) {
+    alertStartTime = millis(); // Refresh timer while obstacle remains present
+
+    if (!alertActive) {
       alertActive = true;
-      alertStartTime = millis();
-
-      digitalWrite(ledPin, HIGH);
-
-      lcd.clear();
-      lcd.setCursor(0, 0);
-      lcd.print("SLOW DOWN!");
-      lcd.setCursor(0, 1);
-      lcd.print("Someone on Road");
+      digitalWrite(LED_PIN, HIGH);
+      showAlertScreen();
     }
   }
 
-  // Keep alert active for 10 seconds
-  if (alertActive)
-  {
-    if (millis() - alertStartTime >= alertDuration)
-    {
-      alertActive = false;
-
-      digitalWrite(ledPin, LOW);
-
-      lcd.clear();
-      lcd.setCursor(0, 0);
-      lcd.print("Road is Clear");
-    }
+  // Clear alert after 10 seconds of no detection
+  if (alertActive && (millis() - alertStartTime >= ALERT_DURATION_MS)) {
+    alertActive = false;
+    digitalWrite(LED_PIN, LOW);
+    showClearScreen();
   }
 
   delay(100);
